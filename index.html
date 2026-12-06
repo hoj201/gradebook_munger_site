@@ -37,8 +37,36 @@
   .hidden { display: none; }
   .err { color: var(--bad); background: var(--badbg); padding: 8px 12px; border-radius: 6px; }
   .table-wrap { overflow-x: auto; }
+  #reports { display: none; }
+  .report h2 { font-size: 1.3rem; margin: 0; }
+  .report .meta { color: var(--muted); margin: 2px 0 16px; }
+  .report .grades { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
+  .report .grade { border: 1px solid #a8a29e; border-radius: 8px; padding: 8px 14px; min-width: 120px; }
+  .report .grade .k { font-size: .8rem; color: var(--muted); }
+  .report .grade .v { font-size: 1.4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .report .grade.overall { border-width: 2px; border-color: var(--fg); }
+  .report h3 { font-size: 1rem; margin: 0 0 6px; }
+  .report table { margin-bottom: 18px; font-size: .9rem; }
+  .report table { table-layout: fixed; }
+  .report .missing th:nth-child(2) { width: 22%; } .report .missing th:nth-child(3) { width: 12%; }
+  .report .missing th:nth-child(4) { width: 9%; } .report .missing th:nth-child(5) { width: 12%; }
+  .report .scores th:nth-child(2) { width: 14%; } .report .scores th:nth-child(3) { width: 16%; }
+  .report .scores th:nth-child(4) { width: 10%; }
+  .report th, .report td { padding: 3px 6px; border-bottom: 1px solid #d6d3d1; }
+  .report .none { color: var(--muted); margin: 0 0 18px; }
+  /* Laid out off-screen at printed width so fitNoteLines() can measure each report. */
+  #reports.measure { display: block; position: absolute; left: -10000px; top: 0; width: 7.5in; }
+  .report .notes .line { height: 0.38in; border-bottom: 1px solid #a8a29e; }
   @media print {
+    @page { margin: 0.5in; }
+    .report .notes.new-page { page-break-before: always; break-before: page; }
     body { background: #fff; }
+    body.print-reports main > :not(#results), body.print-reports #results > :not(#reports) { display: none !important; }
+    body.print-reports #reports { display: block; }
+    body.print-reports main { padding: 0; max-width: none; }
+    .report { page-break-after: always; break-after: page; }
+    .report:last-child { page-break-after: auto; break-after: auto; }
+    .report table, .report .grades { page-break-inside: avoid; }
     .no-print { display: none !important; }
     .card { border: none; padding: 0; page-break-inside: auto; }
     #failingCard { page-break-before: always; }
@@ -84,6 +112,7 @@
       </div>
       <div class="row" style="margin-top:16px">
         <button class="primary" onclick="window.print()">Print</button>
+        <button id="printReports">Print student reports</button>
         <button id="dlJson">Download JSON</button>
         <button id="dlYaml">Download YAML</button>
       </div>
@@ -104,6 +133,37 @@
         <tbody id="failBody"></tbody>
       </table></div>
     </div>
+
+    <div class="card no-print">
+      <h2>Student reports</h2>
+      <p class="sub" style="margin:0 0 12px">One page per student: overall grade, category grades, missing work in every category, scores for the categories you pick, and space for notes. Uses the Absent setting above; the Categories setting does not apply.</p>
+      <div class="settings">
+        <div>
+          <div class="head">Reports for</div>
+          <label><input type="radio" name="reportScope" value="all" checked> All students</label>
+          <label><input type="radio" name="reportScope" value="failing"> Failing students only</label>
+          <label><input type="radio" name="reportScope" value="one"> One student:</label>
+          <select id="reportStudent"></select>
+        </div>
+        <div>
+          <div class="head">Heading (optional)</div>
+          <input type="text" id="reportTitle" placeholder="e.g. Math 7, Period 3" style="width:100%;padding:4px 6px">
+        </div>
+        <div>
+          <div class="head">Show scores for</div>
+          <div id="reportScoreCats"></div>
+        </div>
+        <div>
+          <div class="head">Teacher notes</div>
+          <label><input type="checkbox" id="notesArea" checked> Lined space (fills the rest of the page)</label>
+        </div>
+      </div>
+      <div class="row" style="margin-top:16px">
+        <button class="primary" id="printReports2">Print student reports <span id="reportCount"></span></button>
+      </div>
+    </div>
+
+    <div id="reports"></div>
 
     <div class="card no-print">
       <h2>Failing students → missing work (JSON)</h2>
@@ -137,6 +197,7 @@ function parseCSV(text) {
 }
 
 // ---------- Gradebook model ----------
+const CATEGORY_SCORE_RE = /^(.+) - (.+) - Category Score$/;
 const ASSIGNMENT_RE = /^(.*) \(Max Points: ([\d.]+), Due Date: ([^,]+), Grading Category: (.+)\)$/;
 
 function parseGradebook(text) {
@@ -147,6 +208,15 @@ function parseGradebook(text) {
   const iFirst = col('First Name'), iLast = col('Last Name'), iId = col('Unique User ID'), iOverall = col('Overall');
   if (iFirst < 0 || iLast < 0 || iOverall < 0)
     throw new Error('Could not find "First Name", "Last Name" and "Overall" columns. Is this a gradebook export?');
+
+  // Per-category grades come precomputed, e.g. "Term 1 - Homework - Category Score".
+  const categoryScores = [];
+  header.forEach((h, idx) => {
+    const m = h.match(CATEGORY_SCORE_RE);
+    if (m) categoryScores.push({ idx, term: m[1], category: m[2] });
+  });
+  const multiTerm = new Set(categoryScores.map(c => c.term)).size > 1;
+  categoryScores.forEach(c => c.label = multiTerm ? `${c.term}: ${c.category}` : c.category);
 
   const assignments = [];
   header.forEach((h, idx) => {
@@ -170,8 +240,9 @@ function parseGradebook(text) {
       id: iId >= 0 ? r[iId] : '',
       overall: parseFloat(r[iOverall]),
       statuses: assignments.map(a => (r[a.idx] || '').trim()),
+      categoryScores: categoryScores.map(c => parseFloat(r[c.idx])),
     }));
-  return { assignments, students };
+  return { assignments, students, categoryScores };
 }
 
 function dateKey(mdy) {
@@ -245,9 +316,124 @@ function render() {
 
   document.getElementById('jsonPreview').textContent = JSON.stringify(mapping, null, 2);
   currentMapping = mapping;
+  updateReportCount();
 }
 
 let currentMapping = [];
+
+// ---------- Per-student printable reports ----------
+const byName = (x, y) => x.last.localeCompare(y.last) || x.first.localeCompare(y.first);
+const pct = v => isNaN(v) ? '–' : `${v.toFixed(1)}%`;
+
+function reportStudents() {
+  const s = settings();
+  const scope = document.querySelector('input[name=reportScope]:checked').value;
+  const list = gradebook.students.map((st, k) => ({ st, k })).sort((x, y) => byName(x.st, y.st));
+  if (scope === 'one') return list.filter(({ k }) => String(k) === document.getElementById('reportStudent').value);
+  if (scope === 'failing') return list.filter(({ st }) => !isNaN(st.overall) && st.overall < s.cutoff);
+  return list;
+}
+
+function renderReports() {
+  const { assignments, categoryScores } = gradebook;
+  const s = settings();
+  const isMissing = v => v === 'Missing' || (s.countAbsent && v === 'Absent');
+  const title = document.getElementById('reportTitle').value.trim();
+  const notes = document.getElementById('notesArea').checked;
+  const today = new Date().toLocaleDateString();
+  const scoreCats = [...document.querySelectorAll('#reportScoreCats input:checked')].map(i => i.value);
+
+  document.getElementById('reports').innerHTML = reportStudents().map(({ st }) => {
+    const missing = assignments.map((a, j) => ({ a, status: st.statuses[j] }))
+      .filter(m => isMissing(m.status))
+      .sort((x, y) => x.a.dueSort - y.a.dueSort);
+    const grades = categoryScores.map((c, j) =>
+      `<div class="grade"><div class="k">${esc(c.label)}</div><div class="v">${pct(st.categoryScores[j])}</div></div>`).join('');
+    return `<section class="report">
+      <h2>${esc(st.first)} ${esc(st.last)}</h2>
+      <p class="meta">${title ? esc(title) + ' · ' : ''}Progress report · ${esc(today)}</p>
+      <div class="grades">
+        <div class="grade overall"><div class="k">Overall</div><div class="v">${pct(st.overall)}</div></div>${grades}
+      </div>
+      <h3>Missing work (${missing.length})</h3>
+      ${missing.length ? `<table class="missing">
+        <thead><tr><th>Assignment</th><th>Category</th><th>Due</th><th class="num">Points</th>${s.countAbsent ? '<th>Status</th>' : ''}</tr></thead>
+        <tbody>${missing.map(m => `<tr><td>${esc(m.a.label)}</td><td>${esc(m.a.category)}</td><td>${esc(m.a.due)}</td>
+          <td class="num">${m.a.maxPoints}</td>${s.countAbsent ? `<td>${esc(m.status)}</td>` : ''}</tr>`).join('')}</tbody>
+      </table>` : '<p class="none">No missing work.</p>'}
+      ${scoreCats.map(cat => scoreTable(st, cat)).join('')}
+      ${notes ? '<div class="notes"><h3>Teacher notes</h3></div>' : ''}
+    </section>`;
+  }).join('');
+  if (notes) fitNoteLines();
+}
+
+// Fill the rest of each report's last page with note lines. Sized for letter paper with 0.5in margins
+// (A4 is taller, so it fits there too). If fewer than 3 lines would fit, the notes start a new page.
+function fitNoteLines() {
+  const box = document.getElementById('reports');
+  const IN = 96, PAGE = 9.6 * IN, LINE = 0.38 * IN;
+  box.classList.add('measure');
+  box.querySelectorAll('.report').forEach(r => {
+    const notes = r.querySelector('.notes');
+    const used = r.getBoundingClientRect().height % PAGE;
+    let n = Math.floor((PAGE - used) / LINE);
+    if (n < 3) {
+      notes.classList.add('new-page');
+      n = Math.floor((PAGE - notes.getBoundingClientRect().height) / LINE);
+    }
+    notes.insertAdjacentHTML('beforeend', '<div class="line"></div>'.repeat(n));
+  });
+  box.classList.remove('measure');
+}
+
+// Every assignment in one category with this student's score, for marking retakes by hand.
+function scoreTable(st, cat) {
+  const rows = gradebook.assignments.map((a, j) => ({ a, v: st.statuses[j] }))
+    .filter(r => r.a.category === cat)
+    .sort((x, y) => x.a.dueSort - y.a.dueSort);
+  if (!rows.length) return '';
+  return `<h3>${esc(cat)} scores</h3>
+    <table class="scores">
+      <thead><tr><th>Assignment</th><th>Due</th><th class="num">Score</th><th class="num">%</th></tr></thead>
+      <tbody>${rows.map(({ a, v }) => {
+        const n = v === '' ? NaN : Number(v);
+        const p = isNaN(n) || !a.maxPoints ? NaN : n / a.maxPoints * 100;
+        return `<tr><td>${esc(a.label)}</td><td>${esc(a.due)}</td>
+          <td class="num">${isNaN(n) ? esc(v || '–') : `${n} / ${a.maxPoints}`}</td>
+          <td class="num">${isNaN(p) ? '' : p.toFixed(0) + '%'}</td></tr>`;
+      }).join('')}</tbody>
+    </table>`;
+}
+
+function updateReportCount() {
+  const n = gradebook ? reportStudents().length : 0;
+  document.getElementById('reportCount').textContent = `(${n})`;
+}
+
+function printReports() {
+  if (!gradebook) return;
+  renderReports();
+  if (!document.querySelector('#reports .report')) return alert('No students match the report setting.');
+  // Browsers use the page title as the default "Save as PDF" filename.
+  const list = reportStudents();
+  const heading = document.getElementById('reportTitle').value.trim();
+  const who = list.length === 1 ? `${list[0].st.first} ${list[0].st.last}`
+    : document.querySelector('input[name=reportScope]:checked').value === 'failing' ? 'Failing students' : 'All students';
+  savedTitle = document.title;
+  document.title = ['Progress report', who, heading, stamp()].filter(Boolean).join(' - ').replace(/[\\/:*?"<>|]/g, '-');
+  document.body.classList.add('print-reports');
+  window.print();
+}
+let savedTitle = null;
+window.addEventListener('afterprint', () => {
+  document.body.classList.remove('print-reports');
+  if (savedTitle !== null) { document.title = savedTitle; savedTitle = null; }
+});
+document.getElementById('printReports').onclick = printReports;
+document.getElementById('printReports2').onclick = printReports;
+document.getElementById('reportStudent').addEventListener('change', () =>
+  document.querySelector('input[name=reportScope][value=one]').checked = true);
 
 // ---------- YAML output (strings double-quoted, which is always valid YAML) ----------
 function toYAML(students) {
@@ -288,6 +474,11 @@ function load(file) {
     const cats = [...new Set(gradebook.assignments.map(a => a.category))];
     document.getElementById('categories').innerHTML = cats.map(c =>
       `<label><input type="checkbox" value="${esc(c)}" ${DEFAULT_CATEGORIES.includes(c) ? 'checked' : ''}> ${esc(c)}</label>`).join('');
+    document.getElementById('reportScoreCats').innerHTML = cats.map(c =>
+      `<label><input type="checkbox" value="${esc(c)}" ${/quiz|test/i.test(c) ? 'checked' : ''}> ${esc(c)}</label>`).join('');
+    document.getElementById('reportStudent').innerHTML = gradebook.students
+      .map((st, k) => ({ st, k })).sort((x, y) => byName(x.st, y.st))
+      .map(({ st, k }) => `<option value="${k}">${esc(st.last)}, ${esc(st.first)}</option>`).join('');
     document.getElementById('results').classList.remove('hidden');
     render();
   }).catch(e => {

@@ -5,6 +5,7 @@ A single static page that reads a gradebook CSV export and produces:
 1. **Copies to print** – how many copies of each assignment to print, based on students' missing work.
 2. **Failing students** – everyone whose overall grade is below a cutoff, with their missing work.
 3. **JSON / YAML download** – failing students mapped to their missing assignments.
+4. **Student reports** – a printable page per student with their overall grade, per-category grades, missing work, scores for chosen categories and lined space for handwritten notes.
 
 ## Privacy
 
@@ -21,6 +22,14 @@ Settings:
 - **Print copies for** – all students, or failing students only.
 
 The category and Absent settings also apply to the JSON/YAML download.
+
+Student reports (separate **Print student reports** button):
+- **Reports for** – all students, failing students only, or one student.
+- **Heading** – optional text such as the class name, shown under each student's name.
+- **Show scores for** – categories whose assignments are listed with the student's score and percentage, e.g. to mark quizzes/tests to retake (default: categories with "quiz" or "test" in the name).
+- **Teacher notes** – lined space that fills the rest of the last page (sized for letter paper). If little room is left, the notes go on a new page.
+
+Reports list missing work in every category and follow the Absent setting. Category grades come from the export's `<Term> - <Category> - Category Score` columns; if the export has none, only the overall grade is shown.
 
 ## Expected CSV format
 
