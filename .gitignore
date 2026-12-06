@@ -1,2 +1,4 @@
 # Ignore gradebook exports so student data never gets committed
 *.csv
+# ...except the anonymized test fixtures
+!fixtures/*.csv
