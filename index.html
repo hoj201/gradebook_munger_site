@@ -199,7 +199,8 @@ function parseCSV(text) {
 
 // ---------- Gradebook model ----------
 const CATEGORY_SCORE_RE = /^(.+) - (.+) - Category Score$/;
-const ASSIGNMENT_RE = /^(.*) \(Max Points: ([\d.]+), Due Date: ([^,]+), Grading Category: (.+)\)$/;
+// Due Date is optional: some exports omit it.
+const ASSIGNMENT_RE = /^(.*) \(Max Points: ([\d.]+)(?:, Due Date: ([^,]+))?, Grading Category: (.+)\)$/;
 
 function parseGradebook(text) {
   const rows = parseCSV(text);
@@ -223,15 +224,19 @@ function parseGradebook(text) {
   header.forEach((h, idx) => {
     const m = h.match(ASSIGNMENT_RE);
     if (!m) return;
-    const due = m[3].split(' ')[0];
-    assignments.push({ idx, name: m[1], maxPoints: Number(m[2]), due, dueSort: dateKey(due), category: m[4] });
+    const due = m[3] ? m[3].split(' ')[0] : '';
+    // Without a due date, sort by column order instead.
+    assignments.push({ idx, name: m[1], maxPoints: Number(m[2]), due, dueSort: due ? dateKey(due) : idx, category: m[4] });
   });
   if (!assignments.length) throw new Error('No assignment columns found.');
 
-  // Names like "HW" or "ET" repeat, so label duplicates with their due date.
-  const nameCount = {};
+  // Names like "HW" or "ET" repeat, so label duplicates with their due date (or a number if undated).
+  const nameCount = {}, nameSeen = {};
   assignments.forEach(a => nameCount[a.name] = (nameCount[a.name] || 0) + 1);
-  assignments.forEach(a => a.label = nameCount[a.name] > 1 ? `${a.name} (due ${a.due})` : a.name);
+  assignments.forEach(a => {
+    nameSeen[a.name] = (nameSeen[a.name] || 0) + 1;
+    a.label = nameCount[a.name] <= 1 ? a.name : a.due ? `${a.name} (due ${a.due})` : `${a.name} #${nameSeen[a.name]}`;
+  });
 
   const students = rows.slice(1)
     .filter(r => r.length > iOverall && (r[iFirst] || r[iLast]))

@@ -39,4 +39,4 @@ The export needs `First Name`, `Last Name`, `Unique User ID` and `Overall` colum
 Assignment name (Max Points: 10, Due Date: 8/24/26 11:59pm, Grading Category: Homework)
 ```
 
-Assignments that share a name (e.g. `HW`) are labelled with their due date.
+The `Due Date` part is optional; some exports leave it out. Assignments that share a name (e.g. `HW`) are labelled with their due date, or numbered if they have none.
